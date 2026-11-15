@@ -9,10 +9,12 @@
 //!   `--allow-overflow` explicitly accepts non-fixed markers; `--bitmap` adds
 //!   strict CTB leaf validation and implies `--native`. `--native-only`
 //!   verifies directly via the native directory without a scan-built index.
+//! - `book export` and `book verify-export`: see [`crate::book_export`].
+//! - `book serve`: see [`crate::book_serve`].
 
 use std::time::Instant;
 
-use cbvault::book::{Book, BookPosition, BookPositionStats, NativeBook, Probe, ScanBook};
+use cbvault::book::{Book, BookPosition, BookPositionStats, BookTree, NativeBook, Probe, ScanBook};
 use gigachess::Board;
 
 use super::{USAGE, json_str};
@@ -25,6 +27,9 @@ pub(crate) fn run(mut args: impl Iterator<Item = String>) -> CliResult {
         Some("info") => run_info(args),
         Some("probe") => run_probe(args),
         Some("verify") => run_verify(args),
+        Some("export") => crate::book_export::run_export(args),
+        Some("verify-export") => crate::book_export::run_verify_export(args),
+        Some("serve") => crate::book_serve::run_serve(args),
         _ => Err(USAGE.into()),
     }
 }
@@ -71,7 +76,7 @@ fn run_info(args: impl Iterator<Item = String>) -> CliResult {
 }
 
 /// Plays `moves` (SAN or UCI, gigachess spelling) from `board`.
-fn play_moves(board: &mut Board, moves: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn play_moves(board: &mut Board, moves: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     for (i, m) in moves.iter().enumerate() {
         let mv = gigachess::san::san_to_move(board, m)
             .or_else(|| board.legal_moves().into_iter().find(|mv| mv.to_string() == *m))
@@ -157,14 +162,21 @@ fn run_probe(mut args: impl Iterator<Item = String>) -> CliResult {
         Probe::Absent => None,
         Probe::UnverifiedMiss => return Err("book damage prevents an authoritative miss".into()),
     };
-    let Some(tree) = tree else {
-        if json {
-            println!("{{\"fen\":{},\"found\":false}}", json_str(&board.to_fen()));
-        } else {
-            println!("{}\nnot in the book", board.to_fen());
-        }
+    if json {
+        let (text, found) = probe_json_of(&board, tree);
+        println!("{text}");
+        return Ok(found);
+    }
+    let Some((found, rows)) = tree.map(|t| probe_rows(&board, t)) else {
+        println!("{}\nnot in the book", board.to_fen());
         return Ok(false);
     };
+    print_probe_text(&board, &found, &rows, secs);
+    Ok(true)
+}
+
+/// A one-level tree as the parent entry and its moves as rows, most played first.
+fn probe_rows(board: &Board, tree: BookTree) -> (BookPosition, Vec<Row>) {
     let found = tree.parent;
     let mut rows: Vec<Row> = Vec::with_capacity(found.moves.len());
     for (m, child) in found.moves.iter().zip(tree.children) {
@@ -172,7 +184,7 @@ fn run_probe(mut args: impl Iterator<Item = String>) -> CliResult {
             Ok(mv) => rows.push(Row {
                 byte: m.byte,
                 annotation: m.annotation,
-                san: gigachess::san::move_to_san(&board, mv).map_or_else(|| mv.to_string(), |s| s.to_string()),
+                san: gigachess::san::move_to_san(board, mv).map_or_else(|| mv.to_string(), |s| s.to_string()),
                 uci: mv.to_string(),
                 error: None,
                 child,
@@ -188,12 +200,19 @@ fn run_probe(mut args: impl Iterator<Item = String>) -> CliResult {
         }
     }
     rows.sort_by_key(|r| std::cmp::Reverse(r.results()));
-    if json {
-        print_probe_json(&board, &found, &rows);
-    } else {
-        print_probe_text(&board, &found, &rows, secs);
+    (found, rows)
+}
+
+/// `book probe --json` for `board` given its tree, and whether the book has
+/// the position. `book serve` answers with the same JSON.
+pub(crate) fn probe_json_of(board: &Board, tree: Option<BookTree>) -> (String, bool) {
+    match tree {
+        Some(tree) => {
+            let (found, rows) = probe_rows(board, tree);
+            (probe_json_text(board, &found, &rows), true)
+        }
+        None => (format!("{{\"fen\":{},\"found\":false}}", json_str(&board.to_fen())), false),
     }
-    Ok(true)
 }
 
 fn print_probe_text(board: &Board, found: &BookPosition, rows: &[Row], secs: f64) {
@@ -245,7 +264,7 @@ fn print_probe_text(board: &Board, found: &BookPosition, rows: &[Row], secs: f64
     }
 }
 
-fn print_probe_json(board: &Board, found: &BookPosition, rows: &[Row]) {
+fn probe_json_text(board: &Board, found: &BookPosition, rows: &[Row]) -> String {
     let s = found.stats;
     let items: Vec<String> = rows
         .iter()
@@ -281,7 +300,7 @@ fn print_probe_json(board: &Board, found: &BookPosition, rows: &[Row]) {
             }
         })
         .collect();
-    println!(
+    format!(
         concat!(
             "{{\"fen\":{},\"found\":true,\"games\":{},\"wins\":{},\"draws\":{},\"losses\":{},",
             "\"rated_games\":{},\"rating_sum\":{},\"opponent_rated_games\":{},\"opponent_rating_sum\":{},",
@@ -301,7 +320,7 @@ fn print_probe_json(board: &Board, found: &BookPosition, rows: &[Row]) {
         s.raw_tail[1],
         s.raw_tail[2],
         items.join(",")
-    );
+    )
 }
 
 fn run_verify(args: impl Iterator<Item = String>) -> CliResult {
