@@ -86,6 +86,8 @@ The same database commands also work with classic `.cbh` files; archive commands
 cbvault book info "MyBook.ctg"
 cbvault book probe "MyBook.ctg" --moves e4 c5 Nf3 --json
 cbvault book verify "MyBook.ctg" --children --json
+cbvault book export "MyBook.ctg" --sqlite MyBook.sqlite --polyglot MyBook.bin   # build with --features sqlite
+cbvault book serve "MyBook.ctg" "Other.ctg"   # one probe per line on stdin/stdout, for other programs
 ```
 
 ## What you can build
@@ -98,7 +100,7 @@ cbvault book verify "MyBook.ctg" --children --json
 
 **Portable PGN export.** Export entire sets or game ranges from **both `.cbh` and `.2cbh`**, including supported annotations and variations. Sequential and parallel paths are regression-tested for deterministic output.
 
-**Opening books.** The read-only CTG reader was originally contributed by [Tulio Vianna](https://github.com/tuliovianna-lab) in [PR #8](https://github.com/itshak/cbvault/pull/8), with subsequent maintainer review and compatibility fixes. Open a ChessBase `.ctg` book and probe positions for legal moves, game/result and rating statistics, move annotations and evaluations. Verify every position key and move, optionally checking that each move leads to another indexed position. The normal `Book` reader uses native CTO/CTB routing with validation and automatic scan fallback; valid native books need no synthesized index. CTG-only sets fall back to a scan (about eight bytes per position).
+**Opening books.** The read-only CTG reader was originally contributed by [Tulio Vianna](https://github.com/tuliovianna-lab) in [PR #8](https://github.com/itshak/cbvault/pull/8), with subsequent maintainer review and compatibility fixes. Open a ChessBase `.ctg` book and probe positions for legal moves, game/result and rating statistics, move annotations and evaluations. Verify every position key and move, optionally checking that each move leads to another indexed position. The normal `Book` reader uses native CTO/CTB routing with validation and automatic scan fallback; valid native books need no synthesized index. CTG-only sets fall back to a scan (about eight bytes per position). A book can also be **exported without losing a byte** to SQLite, with positions under their PolyGlot keys so any program can query it, or to a PolyGlot `.bin` ([docs/book-export.md](docs/book-export.md)).
 
 **Archive migration and recovery.** List or extract `.cbv`/`.cbz` members without implementing a ChessBase archive reader yourself. On the tested reference archive, cbvault reproduced **all 3,871 members (3.61 GB extracted) byte-for-byte** against the reference extraction.
 
